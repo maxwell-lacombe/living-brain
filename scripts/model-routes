@@ -1,0 +1,46 @@
+# Model routing table for brain_models.py: which Claude model each brain job runs on.
+# Edit here, then run `python3 .claude/scripts/brain_models.py check`. The verify
+# gate runs the same check on every commit, and a server picks up the change on
+# its next sync.
+#
+# Nothing else in the brain may name a model. A script asks for its job by name.
+#
+# Two record types.
+#
+#   model  <id>  <in>  <out>  <cache_read>  <min_cli>  <status>
+#     Every model a route may name, priced in USD per million tokens (API rates,
+#     used by `usage` as a proxy for how hard a job leans on the subscription).
+#     min_cli is the oldest Claude Code that can run it, or - if none is known.
+#     A route whose model needs a newer Claude Code than the machine has runs on
+#     its fallback instead. status: current may be a route's model; legacy may
+#     only be a fallback.
+#
+#   route  <job>  <via>  <model>  <effort>  <fallback>
+#     via: cli (claude -p) or agent (a .claude/agents file written by
+#     `sync-agents`; the job is agent:<name>). The kit ships only cli routes.
+#     effort: low | medium | high | xhigh | max, or - for the model's default.
+#     Set it explicitly: Claude Code defaults the 5.5 models to medium.
+#     fallback: comma-separated models, or -. Claude Code switches only when the
+#     primary is overloaded or unavailable, never on a usage limit.
+#
+# No route may use Fable: in `claude -p` Claude Code bills Fable to usage credits
+# without asking, and spending money is your call. `check` enforces it.
+
+# SEED DATA: the model rows below are a snapshot. Prices and model IDs go stale
+# as new models ship. Update them from Anthropic's published pricing and model
+# list before relying on `usage` cost figures, and run `check` afterwards.
+# min_cli for a model is the oldest Claude Code that can run it, or - if none is
+# known; the API's own refusal text names the version when a client is too old.
+
+model  claude-fable-5-1    10.00  50.00  0.25  2.1.255  current
+model  claude-opus-5-5      4.00  20.00  0.20  2.1.280  current
+model  claude-sonnet-5-5    2.00  10.00  0.10  -        current
+model  claude-haiku-5-5     0.10   0.50  0.01  -        current
+model  claude-opus-5        5.00  25.00  0.50  -        legacy
+model  claude-sonnet-5      2.00  10.00  0.20  -        legacy
+model  claude-haiku-4-5     1.00   5.00  0.10  -        legacy
+
+# job                        via    model              effort  fallback
+route  nightly               cli    claude-sonnet-5-5  high    claude-sonnet-5
+route  brief                 cli    claude-sonnet-5-5  high    claude-sonnet-5
+route  weekly                cli    claude-opus-5-5    high    claude-sonnet-5-5

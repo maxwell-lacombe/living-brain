@@ -1,0 +1,34 @@
+.DS_Store
+.trash/
+
+# Secrets. Real env files live outside the vault (for example ~/.claude/*.env);
+# these patterns are the safety net for the day one gets copied in by mistake.
+# A token in git history is a token anyone with the repo can use.
+*.env
+!*.env.example
+*telegram-inbox.jsonl*
+*telegram-thread.jsonl*
+.claude/secrets/
+
+# Python bytecode. brain_redact.py is imported by the sweeps, so any machine that
+# runs one leaves a __pycache__ behind. A scheduled job that runs `git add -A`
+# would otherwise commit a .pyc into the vault every night.
+__pycache__/
+*.pyc
+
+# Obsidian per-machine UI state. The graph view's zoom changes every time you pan,
+# and a frequent sync tick turns that into permanent noise in the history the
+# nightly reads to answer "what changed last night".
+.obsidian/graph.json
+.obsidian/workspace.json
+.obsidian/workspace-mobile.json
+
+# Scratch space the scripts write (fetched mail, temp files): a fetch, not a note,
+# so it never belongs in git.
+.claude/tmp/
+.tmp_mail/
+
+# Job logs, per machine. Agent/.last-distill and Agent/.last-brief stay TRACKED
+# on purpose: when the jobs run on another machine (a VM), the stamp is how this
+# one learns that a pass ran.
+.claude/logs/

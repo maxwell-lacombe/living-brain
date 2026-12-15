@@ -1,0 +1,81 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git:*)",
+      "Bash(bash .claude/scripts/:*)",
+      "Bash(python3 .claude/scripts/:*)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/scripts/brain-sync.sh\" pull",
+            "timeout": 30,
+            "statusMessage": "Syncing the brain"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/scripts/brain-pack.py\" --core",
+            "timeout": 15,
+            "statusMessage": "Loading the brain's core card"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/scripts/brain-pack.py\" --hook",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/brain-capture.sh\"",
+            "timeout": 20,
+            "statusMessage": "Capturing session to the brain",
+            "async": true
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/scripts/brain-sync.sh\" push",
+            "timeout": 60,
+            "statusMessage": "Pushing the brain",
+            "async": true
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/brain-capture.sh\"",
+            "timeout": 20,
+            "statusMessage": "Capturing session to the brain",
+            "async": true
+          }
+        ]
+      }
+    ]
+  }
+}
