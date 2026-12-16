@@ -183,7 +183,11 @@ mkdir -p "$VAULT/.claude/tmp" 2>/dev/null || exit 0
   printf -- "> Raw session capture. Verbatim and uninterpreted. The nightly distill pass reads this, extracts meaning into typed notes, then sets distilled to true. Do not edit by hand.\n\n"
   printf -- "**Working directory:** %s\n\n" "${cwd:-unknown}"
   printf -- "---\n\n"
-  [ -n "$closed" ] && printf -- "_Continues %s, which is already distilled: this file holds only what came after its block %s._\n\n" "$(basename "$closed")" "$from"
+  if [ -n "$closed" ] && [ "$from" -gt 0 ]; then
+    printf -- "_Continues %s, which is already distilled: this file holds only what came after its block %s._\n\n" "$(basename "$closed")" "$from"
+  elif [ -n "$closed" ]; then
+    printf -- "_Continues %s, which is already distilled but recorded no block count: this file repeats it from the start, so compare the two and read only what is new._\n\n" "$(basename "$closed")"
+  fi
   printf -- "%s\n" "$body"
 } > "$tmp" 2>/dev/null || { rm -f "$tmp"; exit 0; }
 mv -f "$tmp" "$out" 2>/dev/null || { rm -f "$tmp"; exit 0; }

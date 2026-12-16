@@ -367,6 +367,19 @@ n1=$(ls "$C/Daily/_capture/" | grep -c sess1234)
 hook; hook
 [ "$(ls "$C/Daily/_capture/" | grep -c sess1234)" -eq "$n1" ] && ok "re-running the hook never adds a duplicate" || bad "duplicate captures" "$(ls "$C/Daily/_capture/")"
 python3 "$C/.claude/scripts/brain-capture-selftest.py" > "$TMP/o" 2>&1 && ok "capture selftest still passes" || bad "capture selftest" "$(cat "$TMP/o")"
+# A capture distilled by 0.1 has no blocks: count. Its continuation repeats it
+# from the start, so it must say so, and the nightly prompt must say to compare.
+T="$TMP/legacy.jsonl"
+printf '%s\n' '{"type":"user","message":{"content":"old request"}}' > "$T"
+printf '{"transcript_path":"%s","session_id":"legacy00-0000","cwd":"%s"}' "$T" "$C" | bash "$C/.claude/hooks/brain-capture.sh"
+lg=$(ls "$C/Daily/_capture/"*--legacy00.md)
+sed -i.bak '/^blocks:/d; s/^distilled: false/distilled: true/' "$lg" && rm -f "$lg.bak"
+printf '%s\n' '{"type":"user","message":{"content":"new request"}}' >> "$T"
+printf '{"transcript_path":"%s","session_id":"legacy00-0000","cwd":"%s"}' "$T" "$C" | bash "$C/.claude/hooks/brain-capture.sh"
+lc=$(ls "$C/Daily/_capture/"*--legacy00-from0.md 2>/dev/null)
+[ -n "$lc" ] && grep -q "^from_block: 0" "$lc" && grep -q "compare the two" "$lc" && ! grep -q "holds only what came after" "$lc" \
+  && grep -q "from_block: 0" "$C/Agent/distill.md" \
+  && ok "a continuation of a 0.1 capture says to compare, and the nightly prompt knows" || bad "legacy continuation" "$( [ -n "$lc" ] && cat "$lc")"
 
 echo "paths with spaces, accents and ampersands"
 P="$TMP/Notes & Ideas é/My Brain"
