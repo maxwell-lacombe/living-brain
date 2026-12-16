@@ -73,6 +73,9 @@ spec() {
 }
 
 plist_path() { echo "$HOME/Library/LaunchAgents/$PREFIX.$1.plist"; }
+# A path goes into the plist as XML text: an & or < in a folder name would
+# otherwise make launchd reject the file.
+xml() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
 
 install_launchd() {
   mkdir -p "$HOME/Library/LaunchAgents" "$LOGS"
@@ -92,11 +95,11 @@ install_launchd() {
 <dict>
   <key>Label</key><string>$PREFIX.$job</string>
   <key>ProgramArguments</key>
-  <array><string>/bin/bash</string><string>$JOBS_DIR/$job.sh</string></array>
+  <array><string>/bin/bash</string><string>$(xml "$JOBS_DIR/$job.sh")</string></array>
   <key>StartCalendarInterval</key>
   <dict>$cal</dict>
-  <key>StandardOutPath</key><string>$LOGS/launchd-$job.log</string>
-  <key>StandardErrorPath</key><string>$LOGS/launchd-$job.log</string>
+  <key>StandardOutPath</key><string>$(xml "$LOGS/launchd-$job.log")</string>
+  <key>StandardErrorPath</key><string>$(xml "$LOGS/launchd-$job.log")</string>
   <key>ProcessType</key><string>Background</string>
 </dict>
 </plist>
@@ -161,6 +164,20 @@ case "$cmd" in
   status) status ;;
   run)
     [ -n "${job_arg:-}" ] || { echo "run which job? nightly, brief or weekly" >&2; exit 2; }
-    bash "$JOBS_DIR/$job_arg.sh"; echo "done; log: $LOGS/brain-$job_arg.log" ;;
+    # The job writes only to its log, so this says how it went: a run by hand
+    # is how a new user finds out whether the setup works, and "done" printed
+    # over a failed pass told them it did.
+    log="$LOGS/brain-$job_arg.log"
+    seen=0; [ -f "$log" ] && seen=$(wc -l < "$log" | tr -d ' ')
+    echo "running the $job_arg pass; this can take several minutes (log: $log)"
+    bash "$JOBS_DIR/$job_arg.sh"; rc=$?
+    alerts=$(tail -n +"$((seen + 1))" "$log" 2>/dev/null | grep "ALERT:" | sed -E 's/^.*ALERT: /  /')
+    case "$rc" in
+      0) echo "$job_arg: OK" ;;
+      3) echo "$job_arg: OK on this machine, but NOT synced with origin"; [ -n "$alerts" ] && echo "$alerts" ;;
+      *) echo "$job_arg: FAILED (exit $rc)"
+         if [ -n "$alerts" ]; then echo "$alerts"; else echo "  see $log"; fi ;;
+    esac
+    exit "$rc" ;;
   *) sed -n '2,12p' "$0"; exit 2 ;;
 esac

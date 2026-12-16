@@ -51,9 +51,14 @@ distilled: false      # the queue flag distill reads
 session: <full session id>
 project: <cwd of that chat>
 captured_at: HH:MM
+blocks: N             # transcript blocks this file covers, counted from the session start
+from_block: M         # continuations only: where this file starts
+continues: <file>     # continuations only: the distilled capture it follows
 ```
 
 One file per session. A session that crosses midnight, or is checkpointed by `PreCompact`, can produce more than one file, the earlier being a strict subset of the later. [[distill]] groups by `session:` and reads the largest.
+
+**A distilled capture is never rewritten.** When a session goes on after its capture was distilled (resumed later, or checkpointed before the nightly and ended after it), the hook writes only the blocks past the closed copy's `blocks:` count, to `YYYY-MM-DD--<session-prefix>-from<M>.md`, with `from_block` and `continues` set. Re-running the hook on an unchanged session writes nothing new.
 
 ## Rules
 

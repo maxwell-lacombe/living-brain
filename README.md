@@ -33,6 +33,8 @@ cd living-brain
 ./install.sh ~/brain --owner Alex --schedule
 ```
 
+If something is missing, the installer names it with the command that installs it, before it writes anything.
+
 Then:
 
 ```bash
@@ -45,9 +47,24 @@ Work as usual. Every session in the vault is captured when it ends. The nightly 
 bash .claude/scripts/brain-schedule.sh run nightly
 ```
 
+It prints `nightly: OK`, or `FAILED` with the reason and the fix. Then check the whole setup in one command:
+
+```bash
+bash .claude/scripts/brain-doctor.sh
+```
+
+It reports the install, capture hook, scheduler, last successful nightly, pending captures, git sync and the integrity gate, each with a fix when something is wrong, and never prints the contents of your notes.
+
 Scheduled jobs need a login that survives the night. Run `claude setup-token` and put the token in `~/.claude/claude.env` as `CLAUDE_CODE_OAUTH_TOKEN=...` (`chmod 600`). The desktop app's sign-in does not carry over to launchd or cron. See [docs/modules/scheduler.md](docs/modules/scheduler.md).
 
-Push the vault to a **private** repo you own. It will hold your life.
+Push the vault to a **private** repo you own. It will hold your life. Create an empty private repository, then in the vault:
+
+```bash
+git remote add origin <your-private-repo-url>
+bash .claude/scripts/brain-sync.sh push
+```
+
+From then on every session pulls when it starts and pushes when it ends.
 
 ### Install options
 
@@ -67,7 +84,7 @@ Upgrading the machinery never touches your notes, ledgers, prompts or config:
 ./install.sh --upgrade ~/brain
 ```
 
-It lists any prompt that differs from the new kit version so you can merge by hand.
+It lists any prompt that differs from the new kit version so you can merge by hand. `model-routes` counts as config: if you edited it, it is kept, and when the kit's defaults change the upgrade prints the `diff` command to review them (the kit's copy lives at `.claude/kit-defaults/model-routes`). If you never edited it, it takes the new defaults.
 
 ## Configuration
 
@@ -85,6 +102,8 @@ One file, `<vault>/.claude/brain.conf`, read by every script. Environment variab
 | `CLAUDE_BIN` | `claude` | The CLI the scheduled jobs run |
 
 Which model each job uses lives in `.claude/scripts/model-routes`, one table. The gate fails a model named anywhere else.
+
+Scheduled jobs exit 0 when done, 1 when the pass failed or was refused (the run stamps stay where they were), and 3 when the work is committed on this machine but could not reach `origin`. See [docs/modules/scheduler.md](docs/modules/scheduler.md#exit-codes).
 
 ## What it cannot do
 
@@ -110,7 +129,7 @@ Your vault, your captures and the scripts' credentials live on your machine and 
 bash tests/run.sh
 ```
 
-Installs throwaway vaults and checks the gate (clean on a new vault, failing on each planted defect), the hook and pack selftests, upgrade safety, global capture in a sandboxed home, the nightly job end to end with a fake `claude`, and the scheduler. No network, no model calls.
+Installs throwaway vaults and checks the gate (clean on a new vault, failing on each planted defect), the hook and pack selftests, upgrade safety with customized config, interrupted installs, global capture in a sandboxed home, all three jobs end to end with a fake `claude` against local bare git remotes (reachable, unreachable, rejecting, empty), capture duplicate prevention, the doctor, and the scheduler with a sandboxed crontab. No network, no model calls.
 
 ## License
 

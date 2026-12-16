@@ -5,9 +5,7 @@
 JOB=nightly
 . "$(dirname "${BASH_SOURCE[0]}")/brain-job.sh"
 
-job_lock 900 || exit 0
-job_log "=== nightly starting"
-job_pull
+job_start 900
 
 SINCE=$(cat Agent/.last-distill 2>/dev/null || yesterday)
 MAILFILE=".claude/tmp/nightly-mail.json"
@@ -31,9 +29,9 @@ rc=$?
 
 # Stamp the run mechanically, not by asking the model to remember. A pass can
 # run cleanly and never write the stamp, and then everything downstream reports
-# a nightly that never happened. The shell knows the pass succeeded.
-[ "$rc" -eq 0 ] && today > Agent/.last-distill
+# a nightly that never happened. The shell knows the pass succeeded, and
+# job_commit puts the old stamp back if the gate then refuses the commit.
+[ "$rc" -eq 0 ] && job_stamp Agent/.last-distill
 
-job_commit "brain: nightly distill $(today)" || { [ "$rc" -eq 0 ] && rc=1; }
-job_log "=== nightly done rc=$rc"
-exit "$rc"
+job_commit "$(job_msg "$rc" "nightly distill")"
+job_finish "$rc" $?

@@ -48,6 +48,22 @@ Claude Code ignores a project's `permissions.allow` until someone has accepted t
 
 Both start with a bare `PATH`. The jobs add the usual install locations (`/usr/local/bin`, `/opt/homebrew/bin`, `~/.local/bin`, `~/.npm-global/bin`). If `claude` lives elsewhere, set `CLAUDE_BIN` in `.claude/brain.conf` to its absolute path. A missing CLI is reported in `.claude/logs/brain-<job>.log` (and to Telegram if that module is on), never skipped silently.
 
+## Exit codes
+
+Every job ends through one path, which writes `=== <job> done rc=N sync=S` to its log and exits with `N`:
+
+| Exit | Meaning | Stamp (`Agent/.last-distill`, `Agent/.last-brief`) |
+|---|---|---|
+| 0 | Processed, committed, and pushed (or there is no `origin`: `sync=local`) | advanced |
+| 1 | The pass failed (the CLI's own code, such as 127 or a timeout, is logged as `pass=N`), its commit was refused by the gate or by git, the pull left a rebase or conflict unfinished, another job held the lock for too long (`sync=skipped`), or the job was stopped by a signal | unchanged, on disk and in the index |
+| 3 | Processed and committed on this machine, but the push to `origin` failed (`sync=failed`). A pull that failed earlier in the run does not count once the push works. | advanced; the commit goes up with the next sync that works |
+
+Each failure also writes an `ALERT:` line naming the fix (and sends it to Telegram if that module is on). `brain-schedule.sh run <job>` prints `OK`, `OK on this machine, but NOT synced`, or `FAILED` with those alerts, and exits with the job's code.
+
+## Missed runs
+
+launchd runs a calendar job missed while the Mac slept once it wakes; cron skips it. Either way nothing is lost: captures stay queued until a nightly reads them, and the nightly reads mail since the last stamp that was committed. `brain-doctor.sh` warns when the last successful nightly is more than a day old while jobs are scheduled.
+
 ## Logs
 
-`.claude/logs/brain-<job>.log` for each pass, `.claude/logs/launchd-<job>.log` for launchd's own output. `status` prints the last completed run of each job and the run stamps.
+`.claude/logs/brain-<job>.log` for each pass, `.claude/logs/launchd-<job>.log` for launchd's own output, and `.claude/logs/brain-sync.status` for the outcome of the last sync. `status` prints the last completed run of each job and the run stamps; `brain-doctor.sh` reads all of it.

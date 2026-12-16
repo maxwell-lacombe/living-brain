@@ -68,7 +68,19 @@ if [ -z "${BRAIN_SYNC_LOCKED:-}" ]; then
   exit "$rc"
 fi
 
-# Name what stopped a git step, from git's own words. Guessing "offline, most
+# The outcome of this run, one line, for brain-doctor.sh: when, ok / failed /
+# local, and the mode. No reasons and no file names: those can name your notes,
+# and they are in the sync log for whoever needs them.
+record_status() {
+  local st=ok
+  if [ "$1" -ne 0 ]; then st=failed; elif [ "$HAS_REMOTE" != 1 ]; then st=local; fi
+  mkdir -p "$V/.claude/logs" 2>/dev/null
+  printf '%s %s %s\n' "$(date '+%F %T')" "$st" "$MODE" > "$V/.claude/logs/brain-sync.status" 2>/dev/null
+}
+trap 'record_status $?' EXIT
+
+# Name what stopped a git step, from git's own words. The git calls whose words
+# are read here run with LANGUAGE=en, so a translated git still matches. Guessing "offline, most
 # likely" or "most likely the integrity gate" sends whoever reads the log
 # repairing the wrong cause.
 why() {
@@ -79,6 +91,8 @@ why() {
       echo "another git process was using the repo at the same moment" ;;
     *"nothing to commit"*|*"no changes added to commit"*|*"nothing added to commit"*)
       echo "nothing was staged to commit" ;;
+    *"[remote rejected]"*|*"[rejected]"*|*"protected branch"*|*"permission"*|*"denied"*)
+      echo "origin rejected the push: check that you can write to it and that the branch is not protected" ;;
     *"Could not resolve host"*|*"Could not read from remote"*|*"unable to access"*|*"timed out"*|*"Network is unreachable"*|*"Connection refused"*)
       echo "offline, the remote could not be reached" ;;
     *)
@@ -124,9 +138,15 @@ pull() {
   # Stdout goes to the log too: git prints CONFLICT and autostash lines there,
   # and a workstation runs this as a SessionStart hook, whose stdout lands in context.
   local out rc=0
-  out=$(git pull --rebase --autostash --quiet origin "$BRANCH" 2>&1) || rc=$?
+  out=$(LANGUAGE=en git pull --rebase --autostash --quiet origin "$BRANCH" 2>&1) || rc=$?
   [ -n "$out" ] && printf '%s\n' "$out" >> "$LOG"
   [ "$rc" -eq 0 ] && return 0
+  # A new, empty remote has no branch to pull yet. That is the first push
+  # waiting to happen, not a failure: without this, a vault pointed at a fresh
+  # repository could never send it anything.
+  case "$out" in
+    *"couldn't find remote ref"*) say "$1: origin has no $BRANCH yet, nothing to pull"; return 0 ;;
+  esac
   if rebasing; then
     local files
     files=$(git diff --name-only --diff-filter=U 2>/dev/null | paste -sd, - | sed 's/,/, /g')
@@ -148,8 +168,13 @@ if rebasing; then
   exit 1
 fi
 
+# Exit status: 0 when every step that ran worked (a vault with no remote skips
+# the remote steps and still exits 0), 1 when any step failed. Not fatal to the
+# caller, but never silent: a scheduled job turns 1 into an alert and exit 3,
+# and a session hook's non-zero exit shows as a hook warning.
+status=0
 if { [ "$MODE" = "pull" ] || [ "$MODE" = "both" ]; } && [ "$HAS_REMOTE" = 1 ]; then
-  pull "pull"
+  pull "pull" || status=1
 fi
 
 if [ "$MODE" = "push" ] || [ "$MODE" = "both" ]; then
@@ -158,10 +183,13 @@ if [ "$MODE" = "push" ] || [ "$MODE" = "both" ]; then
     # The pre-commit hook runs the integrity gate, but a commit can also fail
     # for having nothing staged or for a lock. Say which, because a silent
     # no-op looks identical to having nothing to sync.
-    if ! out=$(git commit -q -m "brain: sync from $(hostname -s) $(date '+%Y-%m-%d %H:%M')" 2>&1); then
+    if ! out=$(LANGUAGE=en git commit -q -m "brain: sync from $(hostname -s) $(date '+%Y-%m-%d %H:%M')" 2>&1); then
       [ -n "$out" ] && printf '%s\n' "$out" >> "$LOG"
-      say "commit refused: $(why "$out"). Nothing pushed."
-      exit 0
+      reason=$(why "$out")
+      if [ "$reason" != "nothing was staged to commit" ]; then
+        say "commit refused: $reason. Nothing pushed."
+        exit 1
+      fi
     fi
   fi
   # Rebase onto whatever landed since, THEN push. Without this, any push that
@@ -174,17 +202,21 @@ if [ "$MODE" = "push" ] || [ "$MODE" = "both" ]; then
   # produced "There is no candidate for rebasing against among the refs that you
   # just fetched". `git pull` already fetches; doing it twice is
   # not belt and braces, it is a second chance to disagree about refs.
-  [ "$HAS_REMOTE" = 1 ] || exit 0
+  [ "$HAS_REMOTE" = 1 ] || exit "$status"
   pull "rebase before push" || exit 1
-  if [ -n "$(git log "origin/$BRANCH..HEAD" --oneline 2>/dev/null)" ]; then
-    n=$(git log "origin/$BRANCH..HEAD" --oneline | wc -l | tr -d ' ')
-    if git push -q origin "$BRANCH" 2>>"$LOG"; then
+  range="origin/$BRANCH..HEAD"
+  git rev-parse -q --verify "refs/remotes/origin/$BRANCH" >/dev/null || range=HEAD
+  if [ -n "$(git log "$range" --oneline 2>/dev/null)" ]; then
+    n=$(git log "$range" --oneline | wc -l | tr -d ' ')
+    if out=$(LANGUAGE=en git push -q -u origin "$BRANCH" 2>&1); then
       say "pushed $n commit(s)"
     else
+      [ -n "$out" ] && printf '%s\n' "$out" >> "$LOG"
       # Exit non-zero so a caller that only reads status knows. The silent
       # version of this is what let a commit go missing in the first place.
-      say "push FAILED, $n commit(s) still local"
+      say "push FAILED ($(why "$out")), $n commit(s) still local"
       exit 1
     fi
   fi
 fi
+exit "$status"

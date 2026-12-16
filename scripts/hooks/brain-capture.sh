@@ -52,7 +52,10 @@ cwd=$(printf '%s'      "$input" | jq -r '.cwd // empty'            2>/dev/null)
 [ -n "$transcript" ] && [ -f "$transcript" ] || exit 0
 [ -n "$session" ] || session="unknown"
 
-body=$(jq -r --arg owner "$OWNER" '
+# One JSON array of blocks, in transcript order. Counting blocks is what lets a
+# session that grows after its capture was distilled be captured again without
+# repeating what was already read (see below).
+blocks=$(jq -n -c --arg owner "$OWNER" '
 # Strip harness artifacts that land inside user-type messages. These are not
 # your words: task notifications, slash-command echoes, injected reminders.
 # Measured on a real backfill, about 70% of raw "user" volume was this noise.
@@ -68,7 +71,7 @@ def scrub:
   | gsub("(?s)<command-args>.*?</command-args>"; "")
   | gsub("^[[:space:]]+"; "") | gsub("[[:space:]]+$"; "");
 
-($owner) as $who |
+($owner) as $who | [inputs |
 
 # A compaction summary is written to the transcript as type "user" with
 # isCompactSummary true and no isMeta. It is Claude prose about the whole
@@ -104,8 +107,33 @@ elif .type=="attachment" and ((.attachment.type//"")=="queued_command")
 elif .type=="assistant" then
   (.message.content | if type=="array" then (map(select(.type=="text")|.text)|join("\n")) else "" end
    | if length>0 then "### Claude\n\n" + . else empty end)
-else empty end
+else empty end]
 ' "$transcript" 2>/dev/null) || exit 0
+total=$(printf '%s' "$blocks" | jq 'length' 2>/dev/null) || exit 0
+[ "${total:-0}" -gt 0 ] || exit 0
+
+# A capture already distilled is never rewritten. The nightly has read it,
+# flagged it and pruned it; rewriting it with the whole session flagged
+# distilled: false would queue everything again, and the session would be
+# distilled twice. That happens whenever a session continues after the nightly
+# ran: a resume, or a PreCompact checkpoint before the run and SessionEnd after.
+# So find how far this session's closed captures reach (their blocks: field),
+# and capture only what came after, in a file of its own.
+s8="${session:0:8}"
+from=0; closed=""
+for f in "$CAPTURE_DIR/"*--"$s8"*.md; do
+  [ -f "$f" ] || continue
+  fm=$(awk 'NR==1 && $0!="---" {exit} NR>1 && $0=="---" {exit} NR>1 {print}' "$f" 2>/dev/null)
+  printf '%s\n' "$fm" | grep -qxF "session: $session" || continue
+  printf '%s\n' "$fm" | grep -qxF "distilled: true" || continue
+  closed="$f"
+  # A capture written before blocks: existed covers an unknown extent: start
+  # from 0 and let the nightly compare it with the closed copy, per distill.md.
+  b=$(printf '%s\n' "$fm" | sed -n 's/^blocks: *\([0-9][0-9]*\)$/\1/p')
+  [ -n "$b" ] && [ "$b" -gt "$from" ] && from="$b"
+done
+[ "$from" -lt "$total" ] || exit 0
+body=$(printf '%s' "$blocks" | jq -r --argjson from "$from" '.[$from:] | join("\n")' 2>/dev/null) || exit 0
 
 # Redact credentials before anything reaches the vault. Session transcripts are
 # the channel most likely to carry a pasted key or token. Fails open, because a
@@ -124,7 +152,16 @@ mkdir -p "$CAPTURE_DIR" 2>/dev/null || exit 0
 if [ -n "${BRAIN_TZ:-}" ]; then export TZ="$BRAIN_TZ"; fi
 day=$(date +%Y-%m-%d)
 stamp=$(date +%H:%M)
-out="$CAPTURE_DIR/${day}--${session:0:8}.md"
+if [ -n "$closed" ]; then
+  out="$CAPTURE_DIR/${day}--${s8}-from${from}.md"
+else
+  out="$CAPTURE_DIR/${day}--${s8}.md"
+fi
+# Written aside and moved into place, so a reader (the nightly, a sync) never
+# sees half a file, and the PreCompact and SessionEnd runs of one session never
+# interleave their writes.
+tmp="$VAULT/.claude/tmp/capture.$$.md"
+mkdir -p "$VAULT/.claude/tmp" 2>/dev/null || exit 0
 
 {
   printf -- "---\n"
@@ -135,14 +172,21 @@ out="$CAPTURE_DIR/${day}--${session:0:8}.md"
   printf -- "session: %s\n" "$session"
   printf -- "project: %s\n" "${cwd:-unknown}"
   printf -- "captured_at: %s\n" "$stamp"
+  printf -- "blocks: %s\n" "$total"
+  if [ -n "$closed" ]; then
+    printf -- "from_block: %s\n" "$from"
+    printf -- "continues: %s\n" "$(basename "$closed")"
+  fi
   printf -- "tags: [capture]\n"
   printf -- "---\n\n"
   printf -- "# Capture %s %s\n\n" "$day" "$stamp"
   printf -- "> Raw session capture. Verbatim and uninterpreted. The nightly distill pass reads this, extracts meaning into typed notes, then sets distilled to true. Do not edit by hand.\n\n"
   printf -- "**Working directory:** %s\n\n" "${cwd:-unknown}"
   printf -- "---\n\n"
+  [ -n "$closed" ] && printf -- "_Continues %s, which is already distilled: this file holds only what came after its block %s._\n\n" "$(basename "$closed")" "$from"
   printf -- "%s\n" "$body"
-} > "$out" 2>/dev/null || exit 0
+} > "$tmp" 2>/dev/null || { rm -f "$tmp"; exit 0; }
+mv -f "$tmp" "$out" 2>/dev/null || { rm -f "$tmp"; exit 0; }
 
 # Refresh the process-signal digest (Agent/session-signals.md) off the back of
 # the session that just ended. Backgrounded and time-limited: a capture that
